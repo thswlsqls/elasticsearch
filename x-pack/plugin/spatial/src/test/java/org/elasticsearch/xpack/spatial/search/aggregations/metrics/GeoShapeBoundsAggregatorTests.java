@@ -8,6 +8,8 @@
 package org.elasticsearch.xpack.spatial.search.aggregations.metrics;
 
 import org.apache.lucene.document.Document;
+import org.apache.lucene.document.Field;
+import org.apache.lucene.document.KeywordField;
 import org.apache.lucene.document.LatLonDocValuesField;
 import org.apache.lucene.document.NumericDocValuesField;
 import org.apache.lucene.geo.GeoEncodingUtils;
@@ -20,10 +22,13 @@ import org.elasticsearch.geometry.Geometry;
 import org.elasticsearch.geometry.MultiPoint;
 import org.elasticsearch.geometry.Point;
 import org.elasticsearch.index.IndexVersion;
+import org.elasticsearch.index.mapper.KeywordFieldMapper;
 import org.elasticsearch.index.mapper.MappedFieldType;
 import org.elasticsearch.plugins.SearchPlugin;
 import org.elasticsearch.search.aggregations.AggregationBuilder;
 import org.elasticsearch.search.aggregations.AggregatorTestCase;
+import org.elasticsearch.search.aggregations.bucket.terms.StringTerms;
+import org.elasticsearch.search.aggregations.bucket.terms.TermsAggregationBuilder;
 import org.elasticsearch.search.aggregations.metrics.GeoBoundsAggregationBuilder;
 import org.elasticsearch.search.aggregations.metrics.InternalGeoBounds;
 import org.elasticsearch.search.aggregations.support.AggregationInspectionHelper;
@@ -252,6 +257,49 @@ public class GeoShapeBoundsAggregatorTests extends AggregatorTestCase {
                 assertThat(bounds.negRight, closeTo(negRight, GEOHASH_TOLERANCE));
                 assertThat(bounds.negLeft, closeTo(negLeft, GEOHASH_TOLERANCE));
                 assertTrue(AggregationInspectionHelper.hasValue(bounds));
+            }
+        }
+    }
+
+    public void testBucketWithoutShapeValues() throws Exception {
+        try (Directory dir = newDirectory(); RandomIndexWriter w = new RandomIndexWriter(random(), dir)) {
+            Point point = GeometryTestUtils.randomPoint(false);
+            Document withShape = new Document();
+            withShape.add(new KeywordField("category", "a", Field.Store.NO));
+            withShape.add(GeoTestUtils.binaryGeoShapeDocValuesField("field", point));
+            w.addDocument(withShape);
+            Document withoutShape = new Document();
+            withoutShape.add(new KeywordField("category", "b", Field.Store.NO));
+            w.addDocument(withoutShape);
+            // one segment and global ordinals, so that the bucket without a shape always gets the higher ordinal
+            w.forceMerge(1);
+
+            TermsAggregationBuilder aggBuilder = new TermsAggregationBuilder("terms").field("category")
+                .executionHint("global_ordinals")
+                .subAggregation(new GeoBoundsAggregationBuilder("my_agg").field("field").wrapLongitude(false));
+
+            MappedFieldType fieldType = new GeoShapeWithDocValuesFieldType(
+                "field",
+                true,
+                true,
+                randomBoolean(),
+                Orientation.RIGHT,
+                null,
+                null,
+                null,
+                false,
+                IndexVersion.current(),
+                Collections.emptyMap()
+            );
+            MappedFieldType categoryType = new KeywordFieldMapper.KeywordFieldType("category");
+            try (IndexReader reader = w.getReader()) {
+                StringTerms terms = searchAndReduce(reader, new AggTestConfig(aggBuilder, fieldType, categoryType));
+                assertThat(terms.getBuckets().size(), equalTo(2));
+                InternalGeoBounds withShapeBounds = terms.getBucketByKey("a").getAggregations().get("my_agg");
+                assertThat(withShapeBounds.top, closeTo(point.getLat(), GEOHASH_TOLERANCE));
+                assertThat(withShapeBounds.bottom, closeTo(point.getLat(), GEOHASH_TOLERANCE));
+                InternalGeoBounds emptyBounds = terms.getBucketByKey("b").getAggregations().get("my_agg");
+                assertFalse(AggregationInspectionHelper.hasValue(emptyBounds));
             }
         }
     }

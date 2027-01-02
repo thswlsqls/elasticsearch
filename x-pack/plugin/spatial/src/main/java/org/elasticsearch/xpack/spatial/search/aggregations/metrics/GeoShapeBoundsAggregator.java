@@ -101,6 +101,9 @@ public final class GeoShapeBoundsAggregator extends MetricsAggregator {
 
     @Override
     public InternalAggregation buildAggregation(long owningBucketOrdinal) {
+        if (owningBucketOrdinal >= tops.size()) {
+            return buildEmptyAggregation();
+        }
         double top = tops.get(owningBucketOrdinal);
         double bottom = bottoms.get(owningBucketOrdinal);
         double posLeft = posLefts.get(owningBucketOrdinal);

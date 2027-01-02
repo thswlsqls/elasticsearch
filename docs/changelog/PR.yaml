@@ -1,0 +1,6 @@
+pr: PR
+summary: Fix geo_bounds on geo_shape for empty buckets
+area: Geo
+type: bug
+issues:
+ - 172060
