@@ -1,4 +1,4 @@
-pr: PR
+pr: 172061
 summary: Fix geo_bounds on geo_shape for empty buckets
 area: Geo
 type: bug
